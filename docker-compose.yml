@@ -1,0 +1,14 @@
+# MySQL duomenų bazė vietiniam paleidimui: docker compose up -d
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: medisera-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: medisera
+    ports:
+      - "3306:3306"
+    volumes:
+      - medisera-data:/var/lib/mysql
+volumes:
+  medisera-data:

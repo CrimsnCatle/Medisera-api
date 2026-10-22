@@ -1,0 +1,439 @@
+openapi: 3.0.3
+info:
+  title: Medisera API
+  version: 1.0.0
+  description: |
+    REST API pacientų registracijai pas gydytojus.
+    Taikomosios srities objektų hierarchija: **Klinika → Paslauga → Vizitas**.
+
+    Klaidų kodai:
+    - **400** – sugadintas JSON arba užklausos kūnas nėra JSON objektas;
+    - **404** – resursas nerastas (arba nepriklauso nurodytam tėviniam resursui);
+    - **409** – vizito laikas jau užimtas;
+    - **422** – JSON teisingas, bet laukai neatitinka validacijos taisyklių.
+security: []  # autentifikacija (JWT) bus pridėta 2 laboratoriniame darbe
+servers:
+  - url: http://localhost:3000
+    description: Vietinė kūrimo aplinka
+tags:
+  - name: Klinikos
+    description: Gydymo įstaigos
+  - name: Paslaugos
+    description: Klinikoje teikiamos paslaugos
+  - name: Vizitai
+    description: Pacientų registracijos paslaugoms
+
+paths:
+  /api/clinics:
+    get:
+      tags: [Klinikos]
+      summary: Gauti klinikų sąrašą
+      operationId: listClinics
+      parameters:
+        - name: city
+          in: query
+          required: false
+          description: Filtruoti pagal miestą
+          schema: { type: string, example: Kaunas }
+      responses:
+        '200':
+          description: Klinikų sąrašas
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Clinic' }
+    post:
+      tags: [Klinikos]
+      summary: Sukurti kliniką
+      operationId: createClinic
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ClinicInput' }
+      responses:
+        '201':
+          description: Klinika sukurta
+          headers:
+            Location:
+              description: Sukurto resurso adresas
+              schema: { type: string, example: /api/clinics/4 }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Clinic' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /api/clinics/{clinicId}:
+    parameters:
+      - $ref: '#/components/parameters/clinicId'
+    get:
+      tags: [Klinikos]
+      summary: Gauti kliniką
+      operationId: getClinic
+      responses:
+        '200':
+          description: Klinika
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Clinic' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Klinikos]
+      summary: Atnaujinti kliniką
+      operationId: updateClinic
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ClinicInput' }
+      responses:
+        '200':
+          description: Atnaujinta klinika
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Clinic' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+    delete:
+      tags: [Klinikos]
+      summary: Pašalinti kliniką
+      description: Kartu pašalinamos visos klinikos paslaugos ir jų vizitai.
+      operationId: deleteClinic
+      responses:
+        '204': { description: Klinika pašalinta }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/clinics/{clinicId}/services:
+    parameters:
+      - $ref: '#/components/parameters/clinicId'
+    get:
+      tags: [Paslaugos]
+      summary: Gauti klinikos paslaugų sąrašą
+      operationId: listServices
+      responses:
+        '200':
+          description: Klinikos paslaugos
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Service' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Paslaugos]
+      summary: Sukurti paslaugą klinikoje
+      operationId: createService
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ServiceInput' }
+      responses:
+        '201':
+          description: Paslauga sukurta
+          headers:
+            Location:
+              description: Sukurto resurso adresas
+              schema: { type: string, example: /api/clinics/1/services/8 }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Service' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /api/clinics/{clinicId}/services/{serviceId}:
+    parameters:
+      - $ref: '#/components/parameters/clinicId'
+      - $ref: '#/components/parameters/serviceId'
+    get:
+      tags: [Paslaugos]
+      summary: Gauti paslaugą
+      operationId: getService
+      responses:
+        '200':
+          description: Paslauga
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Service' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Paslaugos]
+      summary: Atnaujinti paslaugą
+      operationId: updateService
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ServiceInput' }
+      responses:
+        '200':
+          description: Atnaujinta paslauga
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Service' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+    delete:
+      tags: [Paslaugos]
+      summary: Pašalinti paslaugą
+      description: Kartu pašalinami visi paslaugos vizitai.
+      operationId: deleteService
+      responses:
+        '204': { description: Paslauga pašalinta }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/clinics/{clinicId}/services/{serviceId}/appointments:
+    parameters:
+      - $ref: '#/components/parameters/clinicId'
+      - $ref: '#/components/parameters/serviceId'
+    get:
+      tags: [Vizitai]
+      summary: Gauti konkrečios klinikos paslaugos vizitus (hierarchinis metodas)
+      operationId: listAppointments
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Filtruoti pagal būseną
+          schema: { $ref: '#/components/schemas/AppointmentStatus' }
+      responses:
+        '200':
+          description: Paslaugos vizitai, surikiuoti pagal laiką
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Appointment' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Vizitai]
+      summary: Užregistruoti vizitą paslaugai
+      description: Vizito laikas turi būti ateityje, o patientId – naudotojas su PATIENT role.
+      operationId: createAppointment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AppointmentCreate' }
+      responses:
+        '201':
+          description: Vizitas užregistruotas (būsena PENDING)
+          headers:
+            Location:
+              description: Sukurto resurso adresas
+              schema: { type: string, example: /api/clinics/1/services/1/appointments/13 }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Appointment' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /api/clinics/{clinicId}/services/{serviceId}/appointments/{appointmentId}:
+    parameters:
+      - $ref: '#/components/parameters/clinicId'
+      - $ref: '#/components/parameters/serviceId'
+      - $ref: '#/components/parameters/appointmentId'
+    get:
+      tags: [Vizitai]
+      summary: Gauti vizitą
+      operationId: getAppointment
+      responses:
+        '200':
+          description: Vizitas
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Appointment' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Vizitai]
+      summary: Atnaujinti vizitą (laiką, būseną, pastabas, išvadas)
+      operationId: updateAppointment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AppointmentUpdate' }
+      responses:
+        '200':
+          description: Atnaujintas vizitas
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Appointment' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+    delete:
+      tags: [Vizitai]
+      summary: Pašalinti vizitą
+      operationId: deleteAppointment
+      responses:
+        '204': { description: Vizitas pašalintas }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+  parameters:
+    clinicId:
+      name: clinicId
+      in: path
+      required: true
+      description: Klinikos ID
+      schema: { type: integer, minimum: 1, example: 1 }
+    serviceId:
+      name: serviceId
+      in: path
+      required: true
+      description: Paslaugos ID (turi priklausyti klinikai)
+      schema: { type: integer, minimum: 1, example: 1 }
+    appointmentId:
+      name: appointmentId
+      in: path
+      required: true
+      description: Vizito ID (turi priklausyti paslaugai)
+      schema: { type: integer, minimum: 1, example: 1 }
+
+  schemas:
+    ClinicInput:
+      type: object
+      additionalProperties: false
+      required: [name, address, city, phone, workingHours]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 100, example: Medisera Kauno klinika }
+        address: { type: string, minLength: 3, maxLength: 150, example: Savanorių pr. 120 }
+        city: { type: string, minLength: 2, maxLength: 50, example: Kaunas }
+        phone: { type: string, pattern: '^\+?[0-9 ]{6,20}$', example: +370 37 400 100 }
+        workingHours: { type: string, minLength: 3, maxLength: 100, example: 'I–V 8:00–20:00, VI 9:00–14:00' }
+    Clinic:
+      allOf:
+        - type: object
+          properties:
+            id: { type: integer, example: 1 }
+        - $ref: '#/components/schemas/ClinicInput'
+        - $ref: '#/components/schemas/Timestamps'
+
+    ServiceInput:
+      type: object
+      additionalProperties: false
+      required: [name, specialization, durationMinutes, price]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 100, example: Kardiologo konsultacija }
+        description: { type: string, nullable: true, maxLength: 2000, example: Širdies ir kraujagyslių ligų diagnostika. }
+        specialization: { type: string, minLength: 2, maxLength: 50, example: Kardiologija }
+        durationMinutes: { type: integer, minimum: 5, maximum: 480, example: 30 }
+        price: { type: number, minimum: 0, maximum: 100000, example: 45 }
+        doctorId:
+          type: integer
+          nullable: true
+          description: Atsakingo gydytojo (naudotojo su DOCTOR role) ID
+          example: 2
+    Service:
+      allOf:
+        - type: object
+          properties:
+            id: { type: integer, example: 1 }
+            clinicId: { type: integer, example: 1 }
+            doctor:
+              type: object
+              nullable: true
+              description: Atsakingas gydytojas (null, jei nepriskirtas)
+              properties:
+                id: { type: integer, example: 2 }
+                firstName: { type: string, example: Tomas }
+                lastName: { type: string, example: Petraitis }
+        - $ref: '#/components/schemas/ServiceInput'
+        - $ref: '#/components/schemas/Timestamps'
+
+    AppointmentStatus:
+      type: string
+      enum: [PENDING, COMPLETED, CANCELLED]
+    AppointmentCreate:
+      type: object
+      additionalProperties: false
+      required: [dateTime, patientId]
+      properties:
+        dateTime: { type: string, format: date-time, description: Turi būti ateityje, example: '2027-01-15T09:00:00Z' }
+        patientId: { type: integer, description: Naudotojo su PATIENT role ID, example: 6 }
+        patientNotes: { type: string, nullable: true, maxLength: 1000, example: Spaudimas krūtinėje. }
+    AppointmentUpdate:
+      type: object
+      additionalProperties: false
+      required: [dateTime, status]
+      properties:
+        dateTime: { type: string, format: date-time, example: '2027-01-15T10:00:00Z' }
+        status: { $ref: '#/components/schemas/AppointmentStatus' }
+        patientNotes: { type: string, nullable: true, maxLength: 1000, example: Spaudimas krūtinėje. }
+        doctorConclusion: { type: string, nullable: true, maxLength: 5000, example: EKG be pakitimų. }
+    Appointment:
+      type: object
+      properties:
+        id: { type: integer, example: 1 }
+        dateTime: { type: string, format: date-time, example: '2027-01-15T09:00:00.000Z' }
+        status: { $ref: '#/components/schemas/AppointmentStatus' }
+        patientNotes: { type: string, nullable: true, example: Spaudimas krūtinėje. }
+        doctorConclusion: { type: string, nullable: true, example: null }
+        serviceId: { type: integer, example: 1 }
+        patientId: { type: integer, example: 6 }
+        patient: { $ref: '#/components/schemas/PersonRef' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    PersonRef:
+      type: object
+      properties:
+        id: { type: integer, example: 2 }
+        firstName: { type: string, example: Tomas }
+        lastName: { type: string, example: Petraitis }
+    Timestamps:
+      type: object
+      properties:
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    Error:
+      type: object
+      properties:
+        status: { type: integer, example: 404 }
+        message: { type: string, example: Clinic not found }
+    ValidationError:
+      type: object
+      properties:
+        status: { type: integer, example: 422 }
+        message: { type: string, example: Validation failed }
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              field: { type: string, example: price }
+              message: { type: string, example: 'Too small: expected number to be >=0' }
+
+  responses:
+    BadRequest:
+      description: Sugadintas JSON arba kūnas nėra JSON objektas
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { status: 400, message: Malformed JSON in request body }
+    NotFound:
+      description: Resursas nerastas
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { status: 404, message: Clinic not found }
+    Conflict:
+      description: Vizito laikas šiai paslaugai jau užimtas
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { status: 409, message: This time slot is already booked for the service }
+    ValidationFailed:
+      description: Laukai neatitinka validacijos taisyklių
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ValidationError' }
