@@ -17,6 +17,11 @@ const JWT_ISSUER = 'medisera-api';
 const JWT_AUDIENCE = 'medisera-client';
 const REFRESH_COOKIE = 'refreshToken';
 const ROLES = ['PATIENT', 'DOCTOR', 'ADMIN'];
+// SameSite: 'strict' (numatyta) – kai sąsaja ir API tame pačiame domene.
+// Jei jie skirtinguose domenuose (pvz. du atskiri Azure adresai), reikia 'none' – tada būtinas ir Secure.
+const COOKIE_SAMESITE = (process.env.COOKIE_SAMESITE || 'strict').toLowerCase();
+const cookieSecure = () => COOKIE_SAMESITE === 'none'
+  || process.env.NODE_ENV === 'production' || process.env.COOKIE_SECURE === 'true';
 
 // ------------------------------- Žetonai -------------------------------
 // Access žetonas (JWT). Claims: sub – naudotojo ID, role – rolė, sid – sesijos ID,
@@ -47,8 +52,8 @@ const refreshExpiry = () => new Date(Date.now() + REFRESH_TOKEN_TTL_DAYS * 24 * 
 function setRefreshCookie(res, token, expiresAt) {
   res.cookie(REFRESH_COOKIE, token, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production' || process.env.COOKIE_SECURE === 'true',
-    sameSite: 'strict',
+    secure: cookieSecure(),
+    sameSite: COOKIE_SAMESITE,
     path: '/api/auth',
     expires: expiresAt,
   });
@@ -57,8 +62,8 @@ function setRefreshCookie(res, token, expiresAt) {
 function clearRefreshCookie(res) {
   res.clearCookie(REFRESH_COOKIE, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production' || process.env.COOKIE_SECURE === 'true',
-    sameSite: 'strict',
+    secure: cookieSecure(),
+    sameSite: COOKIE_SAMESITE,
     path: '/api/auth',
   });
 }

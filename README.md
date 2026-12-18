@@ -245,6 +245,7 @@ Arba Postman programoje: Import → kolekcijos failas → Run collection. Kolekc
 | GET | `/api/users?role=` | Naudotojų sąrašas | 200, 401, 403 |
 | GET | `/api/users/{id}` | Naudotojas | 200, 401, 403, 404 |
 | PUT | `/api/users/{id}/role` | Rolės keitimas | 200, 401, 403, 404, 422 |
+| GET | `/api/appointments` | Prisijungusio naudotojo vizitai iš visų klinikų (PATIENT – savo, DOCTOR – savo paslaugų, ADMIN – visi) | 200, 400, 401 |
 
 ### 4.2. Žetonai
 
@@ -302,3 +303,11 @@ Arba Postman programoje: Import → kolekcijos failas → Run collection. Kolekc
 - Žetonų klastojimas: priimamas tik `HS256` (atmetamas `alg: none`), tikrinami parašas, `iss`, `aud`, `exp`.
 - SQL injekcijos: visos užklausos per Sequelize parametrizuotas užklausas; įvestis validuojama Zod schemomis (tipai, ilgiai, `.strict()` – papildomi laukai atmetami), ID tikrinami kaip sveikieji skaičiai.
 - Užklausos kūnas ribojamas 100 kB (413), išjungta `X-Powered-By` antraštė.
+
+## 5. Naudotojo sąsaja (3 laboratorinis darbas)
+
+Naudotojo sąsaja – atskiras projektas [`medisera-web`](https://github.com/CrimsnCatle/medisera-web) (React + Vite). API pakeitimai sąsajai:
+
+- **CORS** (`cors` paketas, `src/app.js`): leidžiami adresai nurodomi `.env` kintamuoju `FRONTEND_URL`, `credentials: true` – kad būtų siunčiamas refresh slapukas.
+- **`COOKIE_SAMESITE`**: `strict` (numatyta), kai sąsaja ir API tame pačiame domene; `none`, kai skirtinguose (tada slapukas automatiškai `Secure`).
+- **`GET /api/appointments`** – puslapiui „Mano vizitai“: vizitai iš visų klinikų, apriboti pagal rolę žetone.

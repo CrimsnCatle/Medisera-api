@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Medisera API
-  version: 2.0.0
+  version: 3.0.0
   description: |
     REST API pacientų registracijai pas gydytojus.
     Taikomosios srities objektų hierarchija: **Klinika → Paslauga → Vizitas**.
@@ -238,6 +238,36 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /api/appointments:
+    get:
+      tags: [Vizitai]
+      summary: Prisijungusio naudotojo vizitai iš visų klinikų [PATIENT – savo, DOCTOR – savo paslaugų, ADMIN – visi]
+      description: |
+        Naudojama naudotojo sąsajos puslapyje „Mano vizitai“. Kiekvienas vizitas grąžinamas su paslauga,
+        klinika ir gydytoju. Rikiuojama nuo naujausio.
+      operationId: listMyAppointments
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/pageSize'
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/AppointmentStatus' }
+        - name: from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Puslapiuotas vizitų sąrašas
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AppointmentPage' }
+        '400': { $ref: '#/components/responses/BadQuery' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
 
   /api/clinics:
     get:
