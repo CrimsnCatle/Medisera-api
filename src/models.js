@@ -8,7 +8,24 @@ const User = sequelize.define('User', {
   lastName: { type: DataTypes.STRING(50), allowNull: false },
   email: { type: DataTypes.STRING(100), allowNull: false, unique: true },
   role: { type: DataTypes.ENUM('PATIENT', 'DOCTOR', 'ADMIN'), allowNull: false, defaultValue: 'PATIENT' },
-}, { tableName: 'users' });
+  // bcrypt maiša – slaptažodis niekada nesaugomas atviru tekstu
+  passwordHash: { type: DataTypes.STRING(100), allowNull: false },
+}, {
+  tableName: 'users',
+  // pagal nutylėjimą slaptažodžio maiša į atsakymus nepatenka
+  defaultScope: { attributes: { exclude: ['passwordHash'] } },
+  scopes: { withPassword: { attributes: { include: ['passwordHash'] } } },
+});
+
+// Prisijungimo sesija: saugo refresh žetono SHA-256 maišą (ne patį žetoną).
+// Access žetone yra sesijos ID (sid), todėl atšaukus sesiją (logout) nebegalioja ir access žetonai.
+const Session = sequelize.define('Session', {
+  id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+  tokenHash: { type: DataTypes.STRING(64), allowNull: false, unique: true },
+  previousTokenHash: { type: DataTypes.STRING(64), allowNull: true },   // pakartotinio panaudojimo aptikimui
+  expiresAt: { type: DataTypes.DATE, allowNull: false },
+  revokedAt: { type: DataTypes.DATE, allowNull: true },
+}, { tableName: 'sessions' });
 
 // 1. Klinika
 const Clinic = sequelize.define('Clinic', {
@@ -54,4 +71,7 @@ Appointment.belongsTo(Service, { foreignKey: { name: 'serviceId', allowNull: fal
 Service.belongsTo(User, { foreignKey: { name: 'doctorId', allowNull: true }, onDelete: 'SET NULL', as: 'doctor' });
 Appointment.belongsTo(User, { foreignKey: { name: 'patientId', allowNull: false }, onDelete: 'CASCADE', as: 'patient' });
 
-module.exports = { sequelize, User, Clinic, Service, Appointment };
+User.hasMany(Session, { foreignKey: { name: 'userId', allowNull: false }, onDelete: 'CASCADE', as: 'sessions' });
+Session.belongsTo(User, { foreignKey: { name: 'userId', allowNull: false }, as: 'user' });
+
+module.exports = { sequelize, User, Session, Clinic, Service, Appointment };

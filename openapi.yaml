@@ -1,52 +1,275 @@
 openapi: 3.0.3
 info:
   title: Medisera API
-  version: 1.0.0
+  version: 2.0.0
   description: |
     REST API pacientų registracijai pas gydytojus.
     Taikomosios srities objektų hierarchija: **Klinika → Paslauga → Vizitas**.
 
+    Sąrašai puslapiuojami (`page`, `pageSize`) ir filtruojami užklausos parametrais. Atsakymas:
+    `{ data: [...], meta: { page, pageSize, totalItems, totalPages }, _links: { self, first, prev, next, last } }`.
+
+    Kiekvienas resursas turi hypermedia nuorodas `_links` (self, susiję resursai, galimi veiksmai).
+
     Klaidų kodai:
-    - **400** – sugadintas JSON arba užklausos kūnas nėra JSON objektas;
+    - **400** – sugadintas JSON, užklausos kūnas nėra JSON objektas arba netinkami užklausos parametrai (page, pageSize, filtrai);
     - **404** – resursas nerastas (arba nepriklauso nurodytam tėviniam resursui);
     - **409** – vizito laikas jau užimtas;
+    - **401** – nėra žetono, jis netinkamas, pasibaigęs arba sesija atšaukta (atsijungus);
+    - **403** – naudotojas prisijungęs, bet jo rolė ar ID neleidžia atlikti veiksmo;
+    - **413** – per didelis užklausos kūnas (> 100 kB);
     - **422** – JSON teisingas, bet laukai neatitinka validacijos taisyklių.
-security: []  # autentifikacija (JWT) bus pridėta 2 laboratoriniame darbe
+
+    ## Autentifikacija (JWT)
+    1. `POST /api/auth/login` (arba `/register`) grąžina **access žetoną** (JWT, HS256, galioja 15 min)
+       ir nustato **refresh žetoną** httpOnly slapuke `refreshToken` (galioja 7 d.).
+    2. Access žetonas siunčiamas antraštėje `Authorization: Bearer <žetonas>`.
+       Swagger UI: paspauskite **Authorize** ir įklijuokite `accessToken` reikšmę.
+    3. Pasibaigus access žetonui kviečiamas `POST /api/auth/refresh` – slapukas siunčiamas automatiškai,
+       grąžinamas naujas access žetonas, o refresh žetonas pakeičiamas nauju (rotacija).
+    4. `POST /api/auth/logout` atšaukia sesiją serveryje: nebegalioja nei refresh, nei jau išduoti access žetonai.
+
+    Access žetono turinys (claims): `sub` – naudotojo ID, `role` – PATIENT / DOCTOR / ADMIN,
+    `sid` – sesijos ID, `iat`, `exp`, `iss` = medisera-api, `aud` = medisera-client.
+
+    Demonstraciniai naudotojai (slaptažodis `Medisera2026!`): `admin@medisera.lt` (ADMIN),
+    `tomas.petraitis@medisera.lt` (DOCTOR, id 2), `jonas.jonaitis@example.com` (PATIENT, id 6).
+security:
+  - bearerAuth: []
 servers:
   - url: http://localhost:3000
     description: Vietinė kūrimo aplinka
 tags:
+  - name: Autentifikacija
+    description: Registracija, prisijungimas, žetonų atnaujinimas ir atsijungimas
+  - name: Naudotojai
+    description: Naudotojų administravimas (tik ADMIN)
   - name: Klinikos
     description: Gydymo įstaigos
   - name: Paslaugos
     description: Klinikoje teikiamos paslaugos
   - name: Vizitai
     description: Pacientų registracijos paslaugoms
+  - name: Panelė
+    description: Resursai, sukonstruoti iš kelių esybių
 
 paths:
+  /api/auth/register:
+    post:
+      tags: [Autentifikacija]
+      summary: Registruotis (sukuriamas PATIENT naudotojas)
+      description: Rolė visada PATIENT – laukas `role` atmetamas (422), kad nebūtų galima užsiregistruoti administratoriumi.
+      operationId: register
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterInput' }
+      responses:
+        '201':
+          description: Naudotojas sukurtas ir prisijungęs
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/RefreshCookie' }
+            Location: { schema: { type: string, example: /api/auth/me } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409':
+          description: El. paštas jau užimtas
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { status: 409, message: A user with this email already exists }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /api/auth/login:
+    post:
+      tags: [Autentifikacija]
+      summary: Prisijungti
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginInput' }
+      responses:
+        '200':
+          description: Prisijungta
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/RefreshCookie' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401':
+          description: Neteisingas el. paštas arba slaptažodis (sąmoningai neatskiriama, kuris)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { status: 401, message: Invalid email or password }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /api/auth/refresh:
+    post:
+      tags: [Autentifikacija]
+      summary: Gauti naują access žetoną pagal refresh slapuką
+      description: |
+        Refresh žetonas rotuojamas – senasis tampa negaliojantis. Jei senasis panaudojamas dar kartą
+        (galima vagystė), visa sesija atšaukiama.
+      operationId: refresh
+      security: [{ refreshCookie: [] }]
+      responses:
+        '200':
+          description: Naujas access žetonas ir naujas refresh slapukas
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/RefreshCookie' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenResponse' }
+        '401':
+          description: Slapuko nėra, žetonas netinkamas, pasibaigęs, atšauktas arba panaudotas pakartotinai
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { status: 401, message: 'Refresh token reuse detected, session revoked' }
+
+  /api/auth/logout:
+    post:
+      tags: [Autentifikacija]
+      summary: Atsijungti (sesija atšaukiama serveryje)
+      operationId: logout
+      security: [{ refreshCookie: [] }, { bearerAuth: [] }]
+      responses:
+        '204':
+          description: Atsijungta, slapukas išvalytas; šios sesijos access ir refresh žetonai nebegalioja
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/auth/me:
+    get:
+      tags: [Autentifikacija]
+      summary: Prisijungusio naudotojo profilis
+      operationId: me
+      responses:
+        '200':
+          description: Profilis
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/users:
+    get:
+      tags: [Naudotojai]
+      summary: Naudotojų sąrašas [ADMIN]
+      operationId: listUsers
+      parameters:
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/pageSize'
+        - name: role
+          in: query
+          schema: { type: string, enum: [PATIENT, DOCTOR, ADMIN] }
+      responses:
+        '200':
+          description: Naudotojų puslapis
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/User' } }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+                  _links: { $ref: '#/components/schemas/PageLinks' }
+        '400': { $ref: '#/components/responses/BadQuery' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/users/{userId}:
+    parameters:
+      - name: userId
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1 }
+    get:
+      tags: [Naudotojai]
+      summary: Gauti naudotoją [ADMIN]
+      operationId: getUser
+      responses:
+        '200':
+          description: Naudotojas
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/users/{userId}/role:
+    parameters:
+      - name: userId
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1 }
+    put:
+      tags: [Naudotojai]
+      summary: Pakeisti naudotojo rolę [ADMIN]
+      description: Savo rolės pakeisti negalima (403). Pakeitus rolę visos naudotojo sesijos atšaukiamos.
+      operationId: setUserRole
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [role]
+              properties:
+                role: { type: string, enum: [PATIENT, DOCTOR, ADMIN], example: DOCTOR }
+      responses:
+        '200':
+          description: Rolė pakeista
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
   /api/clinics:
     get:
       tags: [Klinikos]
       summary: Gauti klinikų sąrašą
       operationId: listClinics
+      security: []
       parameters:
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/pageSize'
         - name: city
           in: query
           required: false
-          description: Filtruoti pagal miestą
+          description: Filtruoti pagal miestą (tikslus atitikimas)
           schema: { type: string, example: Kaunas }
+        - name: search
+          in: query
+          required: false
+          description: Tekstas, esantis pavadinime, mieste arba adrese
+          schema: { type: string, example: kaun }
       responses:
         '200':
-          description: Klinikų sąrašas
+          description: Puslapiuotas klinikų sąrašas
           content:
             application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/Clinic' }
+              schema: { $ref: '#/components/schemas/ClinicPage' }
+        '400': { $ref: '#/components/responses/BadQuery' }
     post:
       tags: [Klinikos]
-      summary: Sukurti kliniką
+      summary: Sukurti kliniką [ADMIN]
       operationId: createClinic
+      security: [{ bearerAuth: [] }]
       requestBody:
         required: true
         content:
@@ -63,6 +286,8 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Clinic' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
   /api/clinics/{clinicId}:
@@ -72,6 +297,7 @@ paths:
       tags: [Klinikos]
       summary: Gauti kliniką
       operationId: getClinic
+      security: []
       responses:
         '200':
           description: Klinika
@@ -81,8 +307,9 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
     put:
       tags: [Klinikos]
-      summary: Atnaujinti kliniką
+      summary: Atnaujinti kliniką [ADMIN]
       operationId: updateClinic
+      security: [{ bearerAuth: [] }]
       requestBody:
         required: true
         content:
@@ -95,15 +322,20 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Clinic' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
     delete:
       tags: [Klinikos]
-      summary: Pašalinti kliniką
+      summary: Pašalinti kliniką [ADMIN]
       description: Kartu pašalinamos visos klinikos paslaugos ir jų vizitai.
       operationId: deleteClinic
+      security: [{ bearerAuth: [] }]
       responses:
         '204': { description: Klinika pašalinta }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   /api/clinics/{clinicId}/services:
@@ -113,19 +345,48 @@ paths:
       tags: [Paslaugos]
       summary: Gauti klinikos paslaugų sąrašą
       operationId: listServices
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/pageSize'
+        - name: specialization
+          in: query
+          required: false
+          description: Filtruoti pagal specializaciją (tikslus atitikimas)
+          schema: { type: string, example: Kardiologija }
+        - name: search
+          in: query
+          required: false
+          description: Tekstas, esantis pavadinime arba aprašyme
+          schema: { type: string, example: konsultacija }
+        - name: minPrice
+          in: query
+          required: false
+          description: Mažiausia kaina
+          schema: { type: number, example: 20 }
+        - name: maxPrice
+          in: query
+          required: false
+          description: Didžiausia kaina
+          schema: { type: number, example: 50 }
+        - name: doctorId
+          in: query
+          required: false
+          description: Atsakingo gydytojo ID
+          schema: { type: integer, example: 2 }
       responses:
         '200':
-          description: Klinikos paslaugos
+          description: Puslapiuotas klinikos paslaugų sąrašas
           content:
             application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/Service' }
+              schema: { $ref: '#/components/schemas/ServicePage' }
+        '400': { $ref: '#/components/responses/BadQuery' }
         '404': { $ref: '#/components/responses/NotFound' }
     post:
       tags: [Paslaugos]
-      summary: Sukurti paslaugą klinikoje
+      summary: Sukurti paslaugą klinikoje [ADMIN]
       operationId: createService
+      security: [{ bearerAuth: [] }]
       requestBody:
         required: true
         content:
@@ -142,6 +403,8 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Service' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
@@ -153,6 +416,7 @@ paths:
       tags: [Paslaugos]
       summary: Gauti paslaugą
       operationId: getService
+      security: []
       responses:
         '200':
           description: Paslauga
@@ -162,8 +426,9 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
     put:
       tags: [Paslaugos]
-      summary: Atnaujinti paslaugą
+      summary: Atnaujinti paslaugą [ADMIN arba savo paslaugos DOCTOR]
       operationId: updateService
+      security: [{ bearerAuth: [] }]
       requestBody:
         required: true
         content:
@@ -176,15 +441,20 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Service' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
     delete:
       tags: [Paslaugos]
-      summary: Pašalinti paslaugą
+      summary: Pašalinti paslaugą [ADMIN]
       description: Kartu pašalinami visi paslaugos vizitai.
       operationId: deleteService
+      security: [{ bearerAuth: [] }]
       responses:
         '204': { description: Paslauga pašalinta }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   /api/clinics/{clinicId}/services/{serviceId}/appointments:
@@ -193,28 +463,48 @@ paths:
       - $ref: '#/components/parameters/serviceId'
     get:
       tags: [Vizitai]
-      summary: Gauti konkrečios klinikos paslaugos vizitus (hierarchinis metodas)
+      summary: Gauti konkrečios klinikos paslaugos vizitus (hierarchinis metodas) [visi prisijungę; PATIENT mato tik savo vizitus, DOCTOR – tik savo paslaugos]
       operationId: listAppointments
+      security: [{ bearerAuth: [] }]
       parameters:
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/pageSize'
         - name: status
           in: query
           required: false
           description: Filtruoti pagal būseną
           schema: { $ref: '#/components/schemas/AppointmentStatus' }
+        - name: from
+          in: query
+          required: false
+          description: Vizitai nuo šios datos (imtinai)
+          schema: { type: string, format: date-time, example: '2026-11-01T00:00:00Z' }
+        - name: to
+          in: query
+          required: false
+          description: Vizitai iki šios datos (imtinai)
+          schema: { type: string, format: date-time, example: '2026-12-31T23:59:59Z' }
+        - name: patientId
+          in: query
+          required: false
+          description: Paciento ID
+          schema: { type: integer, example: 6 }
       responses:
         '200':
-          description: Paslaugos vizitai, surikiuoti pagal laiką
+          description: Puslapiuotas paslaugos vizitų sąrašas, surikiuotas pagal laiką
           content:
             application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/Appointment' }
+              schema: { $ref: '#/components/schemas/AppointmentPage' }
+        '400': { $ref: '#/components/responses/BadQuery' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
     post:
       tags: [Vizitai]
-      summary: Užregistruoti vizitą paslaugai
+      summary: Užregistruoti vizitą paslaugai [PATIENT (tik sau) arba ADMIN]
       description: Vizito laikas turi būti ateityje, o patientId – naudotojas su PATIENT role.
       operationId: createAppointment
+      security: [{ bearerAuth: [] }]
       requestBody:
         required: true
         content:
@@ -231,6 +521,8 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Appointment' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
@@ -242,19 +534,23 @@ paths:
       - $ref: '#/components/parameters/appointmentId'
     get:
       tags: [Vizitai]
-      summary: Gauti vizitą
+      summary: Gauti vizitą [ADMIN, vizito PATIENT arba paslaugos DOCTOR]
       operationId: getAppointment
+      security: [{ bearerAuth: [] }]
       responses:
         '200':
           description: Vizitas
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Appointment' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
     put:
       tags: [Vizitai]
-      summary: Atnaujinti vizitą (laiką, būseną, pastabas, išvadas)
+      summary: Atnaujinti vizitą (laiką, būseną, pastabas, išvadas) [ADMIN, vizito PATIENT arba paslaugos DOCTOR]
       operationId: updateAppointment
+      security: [{ bearerAuth: [] }]
       requestBody:
         required: true
         content:
@@ -267,19 +563,72 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Appointment' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
     delete:
       tags: [Vizitai]
-      summary: Pašalinti vizitą
+      summary: Pašalinti vizitą [ADMIN arba vizito PATIENT]
       operationId: deleteAppointment
+      security: [{ bearerAuth: [] }]
       responses:
         '204': { description: Vizitas pašalintas }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/clinics/{clinicId}/dashboard:
+    parameters:
+      - $ref: '#/components/parameters/clinicId'
+    get:
+      tags: [Panelė]
+      summary: Klinikos panelė (resursas iš kelių esybių) [ADMIN arba šioje klinikoje dirbantis DOCTOR]
+      description: |
+        Sujungia klinikos, jos paslaugų, vizitų ir naudotojų (gydytojų, pacientų) duomenis:
+        statistiką, paslaugas su vizitų skaičiais ir artimiausius laukiamus vizitus.
+      operationId: getClinicDashboard
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Klinikos panelė
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClinicDashboard' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access žetonas iš /api/auth/login, /register arba /refresh (galioja 15 min).
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: refreshToken
+      description: httpOnly, SameSite=Strict, Path=/api/auth slapukas; nustato serveris, JavaScript jo neperskaito.
+  headers:
+    RefreshCookie:
+      description: 'refreshToken=...; Path=/api/auth; HttpOnly; SameSite=Strict (produkcijoje ir Secure)'
+      schema: { type: string }
   parameters:
+    page:
+      name: page
+      in: query
+      required: false
+      description: Puslapio numeris (nuo 1)
+      schema: { type: integer, minimum: 1, default: 1 }
+    pageSize:
+      name: pageSize
+      in: query
+      required: false
+      description: Įrašų skaičius puslapyje (1–100)
+      schema: { type: integer, minimum: 1, maximum: 100, default: 10 }
     clinicId:
       name: clinicId
       in: path
@@ -300,6 +649,39 @@ components:
       schema: { type: integer, minimum: 1, example: 1 }
 
   schemas:
+    RegisterInput:
+      type: object
+      additionalProperties: false
+      required: [firstName, lastName, email, password]
+      properties:
+        firstName: { type: string, minLength: 2, maxLength: 50, example: Ona }
+        lastName: { type: string, minLength: 2, maxLength: 50, example: Onaitė }
+        email: { type: string, format: email, maxLength: 100, example: ona.onaite@example.com }
+        password: { type: string, format: password, minLength: 8, maxLength: 72, description: Bent viena raidė ir vienas skaitmuo, example: Slaptas123 }
+    LoginInput:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, example: jonas.jonaitis@example.com }
+        password: { type: string, format: password, example: Medisera2026! }
+    User:
+      type: object
+      properties:
+        id: { type: integer, example: 6 }
+        firstName: { type: string, example: Jonas }
+        lastName: { type: string, example: Jonaitis }
+        email: { type: string, example: jonas.jonaitis@example.com }
+        role: { type: string, enum: [PATIENT, DOCTOR, ADMIN], example: PATIENT }
+        _links: { $ref: '#/components/schemas/Links' }
+    TokenResponse:
+      type: object
+      properties:
+        accessToken: { type: string, example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9... }
+        tokenType: { type: string, example: Bearer }
+        expiresIn: { type: integer, description: Galiojimas sekundėmis, example: 900 }
+        user: { $ref: '#/components/schemas/User' }
+        _links: { $ref: '#/components/schemas/Links' }
     ClinicInput:
       type: object
       additionalProperties: false
@@ -315,6 +697,7 @@ components:
         - type: object
           properties:
             id: { type: integer, example: 1 }
+            _links: { $ref: '#/components/schemas/Links' }
         - $ref: '#/components/schemas/ClinicInput'
         - $ref: '#/components/schemas/Timestamps'
 
@@ -339,6 +722,7 @@ components:
           properties:
             id: { type: integer, example: 1 }
             clinicId: { type: integer, example: 1 }
+            _links: { $ref: '#/components/schemas/Links' }
             doctor:
               type: object
               nullable: true
@@ -356,10 +740,15 @@ components:
     AppointmentCreate:
       type: object
       additionalProperties: false
-      required: [dateTime, patientId]
+      required: [dateTime]
       properties:
         dateTime: { type: string, format: date-time, description: Turi būti ateityje, example: '2027-01-15T09:00:00Z' }
-        patientId: { type: integer, description: Naudotojo su PATIENT role ID, example: 6 }
+        patientId:
+          type: integer
+          description: |
+            Naudotojo su PATIENT role ID. Pacientui nereikia – imamas iš žetono (kitas ID → 403).
+            Administratoriui privalomas.
+          example: 6
         patientNotes: { type: string, nullable: true, maxLength: 1000, example: Spaudimas krūtinėje. }
     AppointmentUpdate:
       type: object
@@ -383,6 +772,104 @@ components:
         patient: { $ref: '#/components/schemas/PersonRef' }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+        _links: { $ref: '#/components/schemas/Links' }
+
+    Link:
+      type: object
+      properties:
+        href: { type: string, example: /api/clinics/1 }
+        method: { type: string, example: PUT, description: 'HTTP metodas (jei ne GET)' }
+    Links:
+      type: object
+      description: Hypermedia nuorodos į patį resursą, susijusius resursus ir galimus veiksmus
+      additionalProperties: { $ref: '#/components/schemas/Link' }
+      example:
+        self: { href: /api/clinics/1 }
+        services: { href: /api/clinics/1/services }
+        update: { href: /api/clinics/1, method: PUT }
+        delete: { href: /api/clinics/1, method: DELETE }
+    PageMeta:
+      type: object
+      properties:
+        page: { type: integer, example: 1 }
+        pageSize: { type: integer, example: 10 }
+        totalItems: { type: integer, example: 3 }
+        totalPages: { type: integer, example: 1 }
+    PageLinks:
+      type: object
+      properties:
+        self: { $ref: '#/components/schemas/Link' }
+        first: { $ref: '#/components/schemas/Link' }
+        prev: { $ref: '#/components/schemas/Link' }
+        next: { $ref: '#/components/schemas/Link' }
+        last: { $ref: '#/components/schemas/Link' }
+    ClinicPage:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Clinic' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+        _links: { $ref: '#/components/schemas/PageLinks' }
+    ServicePage:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Service' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+        _links: { $ref: '#/components/schemas/PageLinks' }
+    AppointmentPage:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Appointment' } }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+        _links: { $ref: '#/components/schemas/PageLinks' }
+    ClinicDashboard:
+      type: object
+      properties:
+        clinic: { $ref: '#/components/schemas/Clinic' }
+        stats:
+          type: object
+          properties:
+            servicesCount: { type: integer, example: 4 }
+            appointmentsCount: { type: integer, example: 10 }
+            appointmentsByStatus:
+              type: object
+              properties:
+                PENDING: { type: integer, example: 5 }
+                COMPLETED: { type: integer, example: 4 }
+                CANCELLED: { type: integer, example: 1 }
+            uniquePatients: { type: integer, example: 5 }
+            completedRevenue: { type: number, example: 170, description: Įvykusių vizitų paslaugų kainų suma }
+        services:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer, example: 1 }
+              name: { type: string, example: Kardiologo konsultacija }
+              specialization: { type: string, example: Kardiologija }
+              price: { type: number, example: 45 }
+              doctor: { $ref: '#/components/schemas/PersonRef' }
+              appointmentsCount: { type: integer, example: 5 }
+              pendingCount: { type: integer, example: 2 }
+              _links: { $ref: '#/components/schemas/Links' }
+        upcomingAppointments:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer, example: 10 }
+              dateTime: { type: string, format: date-time }
+              status: { $ref: '#/components/schemas/AppointmentStatus' }
+              patientNotes: { type: string, nullable: true }
+              patient: { $ref: '#/components/schemas/PersonRef' }
+              service:
+                type: object
+                properties:
+                  id: { type: integer, example: 4 }
+                  name: { type: string, example: Bendras kraujo tyrimas }
+                  specialization: { type: string, example: Laboratorija }
+              doctor: { $ref: '#/components/schemas/PersonRef' }
+              _links: { $ref: '#/components/schemas/Links' }
+        _links: { $ref: '#/components/schemas/Links' }
 
     PersonRef:
       type: object
@@ -414,6 +901,26 @@ components:
               message: { type: string, example: 'Too small: expected number to be >=0' }
 
   responses:
+    Unauthorized:
+      description: Neprisijungta – žetono nėra, jis netinkamas, pasibaigęs arba sesija atšaukta
+      headers:
+        WWW-Authenticate: { schema: { type: string, example: 'Bearer realm="medisera-api"' } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { status: 401, message: Authentication required }
+    Forbidden:
+      description: Prisijungta, bet rolė ar naudotojo ID neleidžia atlikti veiksmo
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { status: 403, message: You do not have permission to perform this action }
+    BadQuery:
+      description: Netinkami užklausos parametrai (puslapiavimas ar filtrai)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ValidationError' }
+          example: { status: 400, message: Invalid query parameters, errors: [{ field: page, message: 'Must be an integer >= 1' }] }
     BadRequest:
       description: Sugadintas JSON arba kūnas nėra JSON objektas
       content:

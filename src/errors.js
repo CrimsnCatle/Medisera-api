@@ -35,7 +35,12 @@ function errorHandler(err, req, res, next) {
   if (err.type === 'entity.parse.failed') {
     return res.status(400).json({ status: 400, message: 'Malformed JSON in request body' });
   }
+  if (err.type === 'entity.too.large') {
+    return res.status(413).json({ status: 413, message: 'Request body too large' });
+  }
   if (err instanceof HttpError) {
+    // 401 atsakyme nurodoma, kokio tipo autentifikacijos tikimasi
+    if (err.status === 401) res.set('WWW-Authenticate', 'Bearer realm="medisera-api"');
     const body = { status: err.status, message: err.message };
     if (err.errors) body.errors = err.errors;
     return res.status(err.status).json(body);

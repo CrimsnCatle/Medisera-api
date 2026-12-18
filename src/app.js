@@ -1,15 +1,21 @@
 const fs = require('fs');
 const path = require('path');
 const express = require('express');
+const cookieParser = require('cookie-parser');
 const swaggerUi = require('swagger-ui-express');
 const YAML = require('yaml');
 const { errorHandler, HttpError } = require('./errors');
 const clinics = require('./routes/clinics');
 const services = require('./routes/services');
 const appointments = require('./routes/appointments');
+const dashboard = require('./routes/dashboard');
+const auth = require('./routes/auth');
+const users = require('./routes/users');
 
 const app = express();
-app.use(express.json());
+app.disable('x-powered-by');                 // neatskleidžiama, kokia technologija naudojama
+app.use(express.json({ limit: '100kb' }));   // per didelis kūnas atmetamas (413)
+app.use(cookieParser());                     // refresh žetonas ateina httpOnly slapuke
 
 // OpenAPI specifikacija ir Swagger UI
 const specPath = path.join(__dirname, '..', 'openapi.yaml');
@@ -18,10 +24,17 @@ app.get('/openapi.yaml', (req, res) => res.type('text/yaml').sendFile(specPath))
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(spec, { customSiteTitle: 'Medisera API' }));
 app.get('/', (req, res) => res.redirect('/api-docs'));
 
+// Autentifikacija ir naudotojų valdymas
+app.use('/api/auth', auth.router);
+app.use('/api/users', users.router);
+
 // Hierarchiniai resursai: Klinika -> Paslauga -> Vizitas
 app.use('/api/clinics', clinics.router);
 app.use('/api/clinics/:clinicId/services', services.router);
 app.use('/api/clinics/:clinicId/services/:serviceId/appointments', appointments.router);
+
+// Panelė: resursas, sukonstruotas iš kelių esybių
+app.use('/api/clinics/:clinicId/dashboard', dashboard.router);
 
 app.use((req, res, next) => next(new HttpError(404, `Route ${req.method} ${req.path} not found`)));
 app.use(errorHandler);

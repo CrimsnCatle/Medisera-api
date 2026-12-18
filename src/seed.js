@@ -1,6 +1,10 @@
 // Sukuria duomenų bazę (jei jos nėra), perkuria lenteles ir užpildo jas demonstraciniais duomenimis.
 require('dotenv').config({ quiet: true });
 const mysql = require('mysql2/promise');
+const bcrypt = require('bcryptjs');
+
+// Visų demonstracinių naudotojų slaptažodis (tik testavimui!)
+const DEMO_PASSWORD = 'Medisera2026!';
 
 async function ensureDatabase() {
   const conn = await mysql.createConnection({
@@ -27,6 +31,7 @@ async function main() {
   const { sequelize, User, Clinic, Service, Appointment } = require('./models');
   await sequelize.sync({ force: true });
 
+  const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 10);
   const [admin, drPetraitis, drKazlauskiene, drJankus, drVaitkute,
     pJonaitis, pMazeikiene, pRimkus, pStankute, pBalciunas] = await User.bulkCreate([
     { firstName: 'Admin', lastName: 'Medisera', email: 'admin@medisera.lt', role: 'ADMIN' },
@@ -34,12 +39,12 @@ async function main() {
     { firstName: 'Rūta', lastName: 'Kazlauskienė', email: 'ruta.kazlauskiene@medisera.lt', role: 'DOCTOR' },
     { firstName: 'Mindaugas', lastName: 'Jankus', email: 'mindaugas.jankus@medisera.lt', role: 'DOCTOR' },
     { firstName: 'Eglė', lastName: 'Vaitkutė', email: 'egle.vaitkute@medisera.lt', role: 'DOCTOR' },
-    { firstName: 'Jonas', lastName: 'Jonaitis', email: 'jonas.jonaitis@gmail.com', role: 'PATIENT' },
-    { firstName: 'Aistė', lastName: 'Mažeikienė', email: 'aiste.mazeikiene@gmail.com', role: 'PATIENT' },
-    { firstName: 'Lukas', lastName: 'Rimkus', email: 'lukas.rimkus@gmail.com', role: 'PATIENT' },
-    { firstName: 'Gabija', lastName: 'Stankutė', email: 'gabija.stankute@gmail.com', role: 'PATIENT' },
-    { firstName: 'Paulius', lastName: 'Balčiūnas', email: 'paulius.balciunas@gmail.com', role: 'PATIENT' },
-  ]);
+    { firstName: 'Jonas', lastName: 'Jonaitis', email: 'jonas.jonaitis@example.com', role: 'PATIENT' },
+    { firstName: 'Aistė', lastName: 'Mažeikienė', email: 'aiste.mazeikiene@example.com', role: 'PATIENT' },
+    { firstName: 'Lukas', lastName: 'Rimkus', email: 'lukas.rimkus@example.com', role: 'PATIENT' },
+    { firstName: 'Gabija', lastName: 'Stankutė', email: 'gabija.stankute@example.com', role: 'PATIENT' },
+    { firstName: 'Paulius', lastName: 'Balčiūnas', email: 'paulius.balciunas@example.com', role: 'PATIENT' },
+  ].map((u) => ({ ...u, passwordHash })));
   void admin;
 
   const [kaunas, vilnius, klaipeda] = await Clinic.bulkCreate([
@@ -76,6 +81,7 @@ async function main() {
 
   const counts = await Promise.all([User.count(), Clinic.count(), Service.count(), Appointment.count()]);
   console.log(`Duomenys įkelti: naudotojai ${counts[0]}, klinikos ${counts[1]}, paslaugos ${counts[2]}, vizitai ${counts[3]}`);
+  console.log(`Visų demonstracinių naudotojų slaptažodis: ${DEMO_PASSWORD}`);
   await sequelize.close();
 }
 

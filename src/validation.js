@@ -23,7 +23,8 @@ const STATUSES = ['PENDING', 'COMPLETED', 'CANCELLED'];
 
 const appointmentCreateSchema = z.object({
   dateTime: z.iso.datetime({ offset: true }),
-  patientId: z.number().int().positive(),
+  // pacientui nebūtinas (imamas iš žetono), administratoriui – privalomas
+  patientId: z.number().int().positive().optional(),
   patientNotes: z.string().trim().max(1000).nullable().optional(),
 }).strict();
 
@@ -34,4 +35,31 @@ const appointmentUpdateSchema = z.object({
   doctorConclusion: z.string().trim().max(5000).nullable().optional(),
 }).strict();
 
-module.exports = { clinicSchema, serviceSchema, appointmentCreateSchema, appointmentUpdateSchema };
+// Slaptažodis: 8–72 simboliai (bcrypt riba), bent viena raidė ir vienas skaitmuo
+const password = z.string().min(8).max(72)
+  .regex(/[A-Za-zĄČĘĖĮŠŲŪŽąčęėįšųūž]/, 'Password must contain at least one letter')
+  .regex(/[0-9]/, 'Password must contain at least one digit');
+
+const email = z.string().trim().toLowerCase().pipe(z.email().max(100));
+
+// Registracija: rolės pasirinkti negalima (.strict() atmeta papildomus laukus, pvz. "role")
+const registerSchema = z.object({
+  firstName: text(2, 50),
+  lastName: text(2, 50),
+  email,
+  password,
+}).strict();
+
+const loginSchema = z.object({
+  email,
+  password: z.string().min(1).max(72),
+}).strict();
+
+const roleSchema = z.object({
+  role: z.enum(['PATIENT', 'DOCTOR', 'ADMIN']),
+}).strict();
+
+module.exports = {
+  clinicSchema, serviceSchema, appointmentCreateSchema, appointmentUpdateSchema,
+  registerSchema, loginSchema, roleSchema,
+};
